@@ -161,6 +161,26 @@
     .cal-cell.today { outline: 2px solid var(--text); outline-offset: 1px; }
     .cal-cell.future { opacity: .35; }
     .cal-cell.blank { visibility: hidden; }
+    .day, .cal-cell:not(.blank):not(.future) { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+    .day.selected .bar-zone { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 6px; }
+    .cal-cell.selected { outline: 3px solid #4da3ff; outline-offset: 1px; }
+
+    /* Détail d'un jour */
+    .detail { margin-top: 16px; border-color: var(--muted); }
+    .detail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+    .detail-head h2 { margin: 0; }
+    #detail-date::first-letter { text-transform: uppercase; }
+    .close-btn {
+      width: 40px; height: 40px; flex: none;
+      border-radius: 10px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text); font-size: 1.2rem;
+    }
+    .detail-level { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+    .detail-level input { flex: 1; }
+    #detail-value { font-weight: 700; font-size: 1.3rem; min-width: 3.5em; text-align: right; }
+    .detail-empty { color: var(--muted); margin: 0 0 12px; }
+    .detail textarea { min-height: 90px; margin-bottom: 12px; }
+    #detail-status { text-align: center; color: var(--muted); min-height: 1.3em; margin: 8px 0 0; font-size: .9rem; }
 
     /* Sauvegarde */
     .backup { display: flex; gap: 10px; justify-content: center; margin-top: 32px; }
@@ -211,6 +231,21 @@
     </div>
     <p class="subtitle" id="month-avg" style="text-align:center"></p>
     <div class="calendar" id="calendar"></div>
+  </section>
+
+  <section class="card detail" id="detail" hidden aria-labelledby="detail-date">
+    <div class="detail-head">
+      <h2 id="detail-date"></h2>
+      <button class="close-btn" id="detail-close" aria-label="Fermer">✕</button>
+    </div>
+    <p class="detail-empty" id="detail-empty">Pas de saisie ce jour-là. Tu peux la compléter ci-dessous.</p>
+    <div class="detail-level">
+      <input type="range" id="detail-level" min="0" max="100" step="5" value="50" aria-label="Niveau de batterie de ce jour">
+      <span id="detail-value">50 %</span>
+    </div>
+    <textarea id="detail-notes" placeholder="Notes de ce jour…" aria-label="Notes de ce jour"></textarea>
+    <button class="primary" id="detail-save">Enregistrer ce jour</button>
+    <p id="detail-status" role="status"></p>
   </section>
 
   <div class="backup">
@@ -299,12 +334,14 @@
         lab.className = "day-label";
         lab.textContent = label;
         day.append(zone, lab);
+        makeSelectable(day, dateKey(d));
         chart.append(day);
       }
       const avg = document.getElementById("week-avg");
       avg.textContent = levels.length
         ? `Moyenne : ${Math.round(levels.reduce((a, b) => a + b, 0) / levels.length)} % (${levels.length} jour${levels.length > 1 ? "s" : ""} saisi${levels.length > 1 ? "s" : ""})`
         : "Aucune saisie sur les 7 derniers jours.";
+      markSelected();
     }
 
     // ---- Calendrier du mois ----
@@ -367,12 +404,14 @@
         }
         if (key === todayK) cell.classList.add("today");
         if (d > now) cell.classList.add("future");
+        else makeSelectable(cell, key);
         cal.append(cell);
       }
 
       document.getElementById("month-avg").textContent = levels.length
         ? `Moyenne : ${Math.round(levels.reduce((a, b) => a + b, 0) / levels.length)} % (${levels.length} jour${levels.length > 1 ? "s" : ""} saisi${levels.length > 1 ? "s" : ""})`
         : "Aucune saisie ce mois-ci.";
+      markSelected();
     }
 
     const monthCard = document.getElementById("month-card");
@@ -471,6 +510,105 @@
       backupStatus.textContent = `Import terminé : ${added} ajouté(s), ${updated} mis à jour.`;
     });
 
+    // ---- Détail d'un jour (lecture et modification) ----
+    const detail = {
+      card: document.getElementById("detail"),
+      date: document.getElementById("detail-date"),
+      empty: document.getElementById("detail-empty"),
+      level: document.getElementById("detail-level"),
+      value: document.getElementById("detail-value"),
+      notes: document.getElementById("detail-notes"),
+      save: document.getElementById("detail-save"),
+      status: document.getElementById("detail-status"),
+      key: null,
+      source: null,
+    };
+
+    function keyToDate(key) {
+      const [y, m, d] = key.split("-").map(Number);
+      return new Date(y, m - 1, d);
+    }
+
+    function markSelected() {
+      document.querySelectorAll(".selected").forEach(el => el.classList.remove("selected"));
+      if (!detail.key || detail.card.hidden) return;
+      document.querySelectorAll(`[data-key="${detail.key}"]`).forEach(el => el.classList.add("selected"));
+    }
+
+    function renderDetailLevel(level) {
+      detail.value.textContent = level + " %";
+      detail.value.style.color = colorFor(level);
+      detail.level.style.accentColor = colorFor(level);
+    }
+
+    function openDetail(key, sourceEl) {
+      if (detail.key === key && !detail.card.hidden) { closeDetail(); return; }
+      const entry = loadAll()[key];
+      detail.key = key;
+      detail.date.textContent = keyToDate(key).toLocaleDateString("fr-FR", {
+        weekday: "long", day: "numeric", month: "long", year: "numeric",
+      });
+      detail.empty.hidden = !!entry;
+      detail.level.value = entry ? entry.level : 50;
+      detail.notes.value = entry ? entry.notes || "" : "";
+      detail.status.textContent = "";
+      renderDetailLevel(Number(detail.level.value));
+
+      // Place l'encadré juste sous le graphique touché
+      const anchor = sourceEl.closest(".card");
+      anchor.after(detail.card);
+      detail.card.hidden = false;
+      markSelected();
+      detail.card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+
+    function closeDetail() {
+      detail.card.hidden = true;
+      detail.key = null;
+      markSelected();
+    }
+
+    function makeSelectable(el, key) {
+      el.dataset.key = key;
+      el.setAttribute("role", "button");
+      el.tabIndex = 0;
+      el.addEventListener("click", () => openDetail(key, el));
+      el.addEventListener("keydown", e => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openDetail(key, el); }
+      });
+    }
+
+    detail.level.addEventListener("input", () => {
+      renderDetailLevel(Number(detail.level.value));
+      detail.status.textContent = "";
+    });
+    detail.notes.addEventListener("input", () => { detail.status.textContent = ""; });
+    document.getElementById("detail-close").addEventListener("click", closeDetail);
+
+    detail.save.addEventListener("click", () => {
+      if (!detail.key) return;
+      const data = loadAll();
+      data[detail.key] = {
+        level: Number(detail.level.value),
+        notes: detail.notes.value.trim(),
+        updatedAt: new Date().toISOString(),
+      };
+      try { saveAll(data); }
+      catch { detail.status.textContent = "Erreur : impossible d'enregistrer."; return; }
+
+      // Si c'est aujourd'hui, met aussi à jour la saisie du haut
+      if (detail.key === todayKey()) {
+        els.level.value = detail.level.value;
+        els.notes.value = detail.notes.value.trim();
+        renderBattery(Number(els.level.value));
+      }
+      detail.empty.hidden = true;
+      renderWeek();
+      if (!monthCard.hidden) renderMonth();
+      markSelected();
+      detail.status.textContent = "Enregistré ✓";
+    });
+
     els.date.textContent = new Date().toLocaleDateString("fr-FR", {
       weekday: "long", day: "numeric", month: "long", year: "numeric",
     });
@@ -503,6 +641,12 @@
         els.status.textContent = "Enregistré ✓";
         renderWeek();
         if (!monthCard.hidden) renderMonth();
+        if (detail.key === todayKey() && !detail.card.hidden) {
+          detail.level.value = els.level.value;
+          detail.notes.value = els.notes.value.trim();
+          detail.empty.hidden = true;
+          renderDetailLevel(Number(detail.level.value));
+        }
       } catch {
         els.status.textContent = "Erreur : impossible d'enregistrer.";
       }
