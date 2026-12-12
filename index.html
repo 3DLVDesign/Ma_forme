@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#121212">
+  <title>Ma forme</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <style>
+    :root {
+      --bg: #121212;
+      --surface: #1e1e1e;
+      --border: #2c2c2c;
+      --text: #f8f9fa;
+      --muted: #9aa0a6;
+      --low: #e5484d;
+      --mid: #f5a524;
+      --high: #30a46c;
+      --level: var(--high);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--bg); color: var(--text); }
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      padding: max(20px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+      max-width: 480px;
+      margin: 0 auto;
+    }
+    header { text-align: center; margin-bottom: 24px; }
+    #date { font-size: 1.15rem; font-weight: 600; margin: 0; }
+    #date::first-letter { text-transform: uppercase; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      margin-bottom: 16px;
+    }
+
+    /* Batterie */
+    .battery-wrap { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+    .battery {
+      position: relative;
+      width: 200px;
+      height: 96px;
+      border: 4px solid var(--text);
+      border-radius: 14px;
+      padding: 6px;
+    }
+    .battery::after {
+      content: "";
+      position: absolute;
+      right: -14px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 8px;
+      height: 32px;
+      background: var(--text);
+      border-radius: 0 4px 4px 0;
+    }
+    .battery-fill {
+      height: 100%;
+      width: 50%;
+      background: var(--level);
+      border-radius: 6px;
+      transition: width .2s ease, background-color .2s ease;
+    }
+    .battery-value { font-size: 2.4rem; font-weight: 700; color: var(--level); line-height: 1; }
+
+    input[type=range] {
+      width: 100%;
+      accent-color: var(--level);
+      height: 32px;
+    }
+
+    label { display: block; font-weight: 600; margin-bottom: 8px; }
+    textarea {
+      width: 100%;
+      min-height: 120px;
+      resize: vertical;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      font: inherit;
+    }
+    textarea:focus, input:focus-visible, button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+
+    button.primary {
+      width: 100%;
+      padding: 16px;
+      border: none;
+      border-radius: 12px;
+      background: var(--text);
+      color: var(--bg);
+      font: inherit;
+      font-weight: 700;
+      font-size: 1.05rem;
+    }
+    button.primary:active { transform: scale(.98); }
+    #status { text-align: center; color: var(--muted); min-height: 1.4em; margin: 10px 0 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <p id="date"></p>
+  </header>
+
+  <section class="card battery-wrap" aria-label="Niveau d'énergie">
+    <div class="battery" aria-hidden="true"><div class="battery-fill" id="fill"></div></div>
+    <div class="battery-value" id="value">50 %</div>
+    <input type="range" id="level" min="0" max="100" step="5" value="50" aria-label="Niveau de batterie en pourcentage">
+  </section>
+
+  <section class="card">
+    <label for="notes">Notes du jour</label>
+    <textarea id="notes" placeholder="Sommeil, humeur, activité…"></textarea>
+  </section>
+
+  <button class="primary" id="save">Enregistrer</button>
+  <p id="status" role="status"></p>
+
+  <script>
+    const STORAGE_KEY = "ma-forme-entrees";
+
+    // Date locale au format AAAA-MM-JJ (clé d'enregistrement)
+    function todayKey() {
+      const d = new Date();
+      const p = n => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    }
+
+    function loadAll() {
+      try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {}; }
+      catch { return {}; }
+    }
+
+    function saveAll(data) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    }
+
+    const els = {
+      date: document.getElementById("date"),
+      level: document.getElementById("level"),
+      fill: document.getElementById("fill"),
+      value: document.getElementById("value"),
+      notes: document.getElementById("notes"),
+      save: document.getElementById("save"),
+      status: document.getElementById("status"),
+    };
+
+    function colorFor(level) {
+      if (level < 30) return "var(--low)";
+      if (level <= 60) return "var(--mid)";
+      return "var(--high)";
+    }
+
+    function renderBattery(level) {
+      els.fill.style.width = level + "%";
+      els.value.textContent = level + " %";
+      document.documentElement.style.setProperty("--level", colorFor(level));
+    }
+
+    els.date.textContent = new Date().toLocaleDateString("fr-FR", {
+      weekday: "long", day: "numeric", month: "long", year: "numeric",
+    });
+
+    // Recharge la saisie du jour si elle existe
+    const existing = loadAll()[todayKey()];
+    if (existing) {
+      els.level.value = existing.level;
+      els.notes.value = existing.notes || "";
+      els.status.textContent = "Saisie du jour déjà enregistrée.";
+    }
+    renderBattery(Number(els.level.value));
+
+    els.level.addEventListener("input", () => {
+      renderBattery(Number(els.level.value));
+      els.status.textContent = "";
+    });
+    els.notes.addEventListener("input", () => { els.status.textContent = ""; });
+
+    els.save.addEventListener("click", () => {
+      const data = loadAll();
+      data[todayKey()] = {
+        level: Number(els.level.value),
+        notes: els.notes.value.trim(),
+        updatedAt: new Date().toISOString(),
+      };
+      try {
+        saveAll(data);
+        els.status.textContent = "Enregistré ✓";
+      } catch {
+        els.status.textContent = "Erreur : impossible d'enregistrer.";
+      }
+    });
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("sw.js");
+    }
+  </script>
+</body>
+</html>
