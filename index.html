@@ -161,6 +161,19 @@
     .cal-cell.today { outline: 2px solid var(--text); outline-offset: 1px; }
     .cal-cell.future { opacity: .35; }
     .cal-cell.blank { visibility: hidden; }
+
+    /* Sauvegarde */
+    .backup { display: flex; gap: 10px; justify-content: center; margin-top: 32px; }
+    .backup button {
+      background: none;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      border-radius: 10px;
+      padding: 10px 16px;
+      font: inherit;
+      font-size: .9rem;
+    }
+    #backup-status { text-align: center; color: var(--muted); font-size: .9rem; min-height: 1.3em; margin: 8px 0 0; }
   </style>
 </head>
 <body>
@@ -199,6 +212,13 @@
     <p class="subtitle" id="month-avg" style="text-align:center"></p>
     <div class="calendar" id="calendar"></div>
   </section>
+
+  <div class="backup">
+    <button id="export">Exporter</button>
+    <button id="import">Importer</button>
+    <input type="file" id="import-file" accept=".json,application/json" hidden>
+  </div>
+  <p id="backup-status" role="status"></p>
 
   <script>
     const STORAGE_KEY = "ma-forme-entrees";
@@ -374,6 +394,81 @@
     document.getElementById("next-month").addEventListener("click", () => {
       shownMonth = new Date(shownMonth.getFullYear(), shownMonth.getMonth() + 1, 1);
       renderMonth();
+    });
+
+    // ---- Sauvegarde : export et import ----
+    const backupStatus = document.getElementById("backup-status");
+
+    document.getElementById("export").addEventListener("click", () => {
+      const data = loadAll();
+      const count = Object.keys(data).length;
+      if (!count) { backupStatus.textContent = "Rien à exporter pour l'instant."; return; }
+      const file = { app: "ma-forme", version: 1, exportedAt: new Date().toISOString(), entries: data };
+      const blob = new Blob([JSON.stringify(file, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `ma-forme-${todayKey()}.json`;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      backupStatus.textContent = `Export de ${count} jour${count > 1 ? "s" : ""} lancé.`;
+    });
+
+    const importInput = document.getElementById("import-file");
+    document.getElementById("import").addEventListener("click", () => importInput.click());
+
+    function isValidEntry(key, e) {
+      return /^\d{4}-\d{2}-\d{2}$/.test(key) && e && typeof e === "object"
+        && Number.isFinite(e.level) && e.level >= 0 && e.level <= 100;
+    }
+
+    importInput.addEventListener("change", async () => {
+      const f = importInput.files[0];
+      importInput.value = "";
+      if (!f) return;
+      let incoming;
+      try {
+        const parsed = JSON.parse(await f.text());
+        incoming = parsed && parsed.entries ? parsed.entries : parsed;
+        if (!incoming || typeof incoming !== "object") throw new Error();
+      } catch {
+        backupStatus.textContent = "Fichier illisible : import annulé.";
+        return;
+      }
+
+      const current = loadAll();
+      let added = 0, updated = 0, kept = 0;
+      const merged = { ...current };
+      for (const [key, e] of Object.entries(incoming)) {
+        if (!isValidEntry(key, e)) continue;
+        const clean = { level: e.level, notes: typeof e.notes === "string" ? e.notes : "", updatedAt: e.updatedAt || "" };
+        const mine = current[key];
+        if (!mine) { merged[key] = clean; added++; }
+        else if ((clean.updatedAt || "") > (mine.updatedAt || "")) { merged[key] = clean; updated++; }
+        else kept++;
+      }
+
+      if (!added && !updated) {
+        backupStatus.textContent = "Rien de nouveau dans ce fichier.";
+        return;
+      }
+      const ok = confirm(
+        `Importer ce fichier ?\n\n${added} jour(s) ajouté(s)\n${updated} jour(s) mis à jour par une version plus récente\n${kept} jour(s) conservé(s) tel(s) quel(s)`
+      );
+      if (!ok) { backupStatus.textContent = "Import annulé."; return; }
+
+      saveAll(merged);
+      const today = merged[todayKey()];
+      if (today) {
+        els.level.value = today.level;
+        els.notes.value = today.notes || "";
+        renderBattery(today.level);
+      }
+      renderWeek();
+      if (!monthCard.hidden) renderMonth();
+      backupStatus.textContent = `Import terminé : ${added} ajouté(s), ${updated} mis à jour.`;
     });
 
     els.date.textContent = new Date().toLocaleDateString("fr-FR", {

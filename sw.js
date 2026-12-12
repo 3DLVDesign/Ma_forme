@@ -1,6 +1,6 @@
 // Met l'appli en cache pour qu'elle fonctionne sans connexion.
 // Incrémenter la version à chaque modification des fichiers.
-const CACHE = "ma-forme-v3";
+const CACHE = "ma-forme-v4";
 const FILES = [
   "./",
   "index.html",
