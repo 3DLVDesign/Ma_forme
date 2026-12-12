@@ -102,6 +102,23 @@
     }
     button.primary:active { transform: scale(.98); }
     #status { text-align: center; color: var(--muted); min-height: 1.4em; margin: 10px 0 0; }
+
+    /* Graphique de la semaine */
+    h2 { font-size: 1.05rem; margin: 0 0 4px; }
+    .subtitle { color: var(--muted); margin: 0 0 16px; font-size: .95rem; }
+    .chart {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 8px;
+      align-items: end;
+    }
+    .day { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .bar-zone { height: 140px; width: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+    .bar-value { font-size: .8rem; font-weight: 600; margin-bottom: 4px; }
+    .bar { width: 100%; max-width: 32px; border-radius: 6px 6px 2px 2px; min-height: 4px; }
+    .bar.empty { height: 100%; border: 2px dashed var(--border); background: transparent; }
+    .day-label { font-size: .85rem; color: var(--muted); }
+    .day.today .day-label { color: var(--text); font-weight: 700; }
   </style>
 </head>
 <body>
@@ -123,15 +140,21 @@
   <button class="primary" id="save">Enregistrer</button>
   <p id="status" role="status"></p>
 
+  <section class="card" aria-labelledby="week-title" style="margin-top: 8px">
+    <h2 id="week-title">Les 7 derniers jours</h2>
+    <p class="subtitle" id="week-avg"></p>
+    <div class="chart" id="week-chart"></div>
+  </section>
+
   <script>
     const STORAGE_KEY = "ma-forme-entrees";
 
     // Date locale au format AAAA-MM-JJ (clé d'enregistrement)
-    function todayKey() {
-      const d = new Date();
+    function dateKey(d) {
       const p = n => String(n).padStart(2, "0");
       return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
     }
+    const todayKey = () => dateKey(new Date());
 
     function loadAll() {
       try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {}; }
@@ -164,6 +187,52 @@
       document.documentElement.style.setProperty("--level", colorFor(level));
     }
 
+    function renderWeek() {
+      const data = loadAll();
+      const chart = document.getElementById("week-chart");
+      chart.innerHTML = "";
+      const levels = [];
+      for (let i = 6; i >= 0; i--) {
+        const d = new Date();
+        d.setDate(d.getDate() - i);
+        const entry = data[dateKey(d)];
+        const dayName = d.toLocaleDateString("fr-FR", { weekday: "long" });
+        const label = dayName.charAt(0).toUpperCase();
+
+        const day = document.createElement("div");
+        day.className = "day" + (i === 0 ? " today" : "");
+        const zone = document.createElement("div");
+        zone.className = "bar-zone";
+        const bar = document.createElement("div");
+        bar.className = "bar";
+
+        if (entry) {
+          levels.push(entry.level);
+          const value = document.createElement("span");
+          value.className = "bar-value";
+          value.textContent = entry.level;
+          bar.style.height = Math.max(entry.level, 3) * 0.85 + "%";
+          bar.style.background = colorFor(entry.level);
+          zone.append(value, bar);
+          day.title = `${dayName} : ${entry.level} %`;
+        } else {
+          bar.classList.add("empty");
+          zone.append(bar);
+          day.title = `${dayName} : pas de saisie`;
+        }
+
+        const lab = document.createElement("span");
+        lab.className = "day-label";
+        lab.textContent = label;
+        day.append(zone, lab);
+        chart.append(day);
+      }
+      const avg = document.getElementById("week-avg");
+      avg.textContent = levels.length
+        ? `Moyenne : ${Math.round(levels.reduce((a, b) => a + b, 0) / levels.length)} % (${levels.length} jour${levels.length > 1 ? "s" : ""} saisi${levels.length > 1 ? "s" : ""})`
+        : "Aucune saisie sur les 7 derniers jours.";
+    }
+
     els.date.textContent = new Date().toLocaleDateString("fr-FR", {
       weekday: "long", day: "numeric", month: "long", year: "numeric",
     });
@@ -176,6 +245,7 @@
       els.status.textContent = "Saisie du jour déjà enregistrée.";
     }
     renderBattery(Number(els.level.value));
+    renderWeek();
 
     els.level.addEventListener("input", () => {
       renderBattery(Number(els.level.value));
@@ -193,6 +263,7 @@
       try {
         saveAll(data);
         els.status.textContent = "Enregistré ✓";
+        renderWeek();
       } catch {
         els.status.textContent = "Erreur : impossible d'enregistrer.";
       }
