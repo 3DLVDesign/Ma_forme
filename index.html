@@ -119,6 +119,48 @@
     .bar.empty { height: 100%; border: 2px dashed var(--border); background: transparent; }
     .day-label { font-size: .85rem; color: var(--muted); }
     .day.today .day-label { color: var(--text); font-weight: 700; }
+
+    /* Calendrier du mois */
+    button.secondary {
+      width: 100%;
+      padding: 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font: inherit;
+      font-weight: 600;
+    }
+    #month-card { margin-top: 16px; }
+    .month-nav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+    .month-nav h2 { margin: 0; }
+    #month-title::first-letter { text-transform: uppercase; }
+    .nav-btn {
+      width: 44px; height: 44px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 1.3rem;
+    }
+    .nav-btn:disabled { opacity: .3; }
+    .calendar { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+    .cal-head { text-align: center; font-size: .8rem; color: var(--muted); padding-bottom: 4px; }
+    .cal-cell {
+      aspect-ratio: 1;
+      border-radius: 8px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      line-height: 1.1;
+    }
+    .cal-cell .num { font-size: .7rem; color: var(--muted); }
+    .cal-cell .pct { font-size: .85rem; font-weight: 700; }
+    .cal-cell.filled { border-color: transparent; }
+    .cal-cell.filled .num, .cal-cell.filled .pct { color: #121212; }
+    .cal-cell.today { outline: 2px solid var(--text); outline-offset: 1px; }
+    .cal-cell.future { opacity: .35; }
+    .cal-cell.blank { visibility: hidden; }
   </style>
 </head>
 <body>
@@ -144,6 +186,18 @@
     <h2 id="week-title">Les 7 derniers jours</h2>
     <p class="subtitle" id="week-avg"></p>
     <div class="chart" id="week-chart"></div>
+  </section>
+
+  <button class="secondary" id="month-toggle" aria-expanded="false" aria-controls="month-card">Voir le mois</button>
+
+  <section class="card" id="month-card" hidden>
+    <div class="month-nav">
+      <button class="nav-btn" id="prev-month" aria-label="Mois précédent">‹</button>
+      <h2 id="month-title"></h2>
+      <button class="nav-btn" id="next-month" aria-label="Mois suivant">›</button>
+    </div>
+    <p class="subtitle" id="month-avg" style="text-align:center"></p>
+    <div class="calendar" id="calendar"></div>
   </section>
 
   <script>
@@ -233,6 +287,95 @@
         : "Aucune saisie sur les 7 derniers jours.";
     }
 
+    // ---- Calendrier du mois ----
+    const now = new Date();
+    let shownMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+
+    function renderMonth() {
+      const data = loadAll();
+      const year = shownMonth.getFullYear();
+      const month = shownMonth.getMonth();
+      const cal = document.getElementById("calendar");
+      cal.innerHTML = "";
+
+      document.getElementById("month-title").textContent =
+        shownMonth.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
+      document.getElementById("next-month").disabled =
+        year === now.getFullYear() && month === now.getMonth();
+
+      ["L", "M", "M", "J", "V", "S", "D"].forEach(l => {
+        const h = document.createElement("div");
+        h.className = "cal-head";
+        h.textContent = l;
+        cal.append(h);
+      });
+
+      // Décalage pour commencer la grille un lundi
+      const offset = (new Date(year, month, 1).getDay() + 6) % 7;
+      for (let i = 0; i < offset; i++) {
+        const b = document.createElement("div");
+        b.className = "cal-cell blank";
+        cal.append(b);
+      }
+
+      const daysInMonth = new Date(year, month + 1, 0).getDate();
+      const todayK = todayKey();
+      const levels = [];
+      for (let day = 1; day <= daysInMonth; day++) {
+        const d = new Date(year, month, day);
+        const key = dateKey(d);
+        const entry = data[key];
+        const cell = document.createElement("div");
+        cell.className = "cal-cell";
+        const num = document.createElement("span");
+        num.className = "num";
+        num.textContent = day;
+        cell.append(num);
+        const longDate = d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+
+        if (entry) {
+          levels.push(entry.level);
+          cell.classList.add("filled");
+          cell.style.background = colorFor(entry.level);
+          const pct = document.createElement("span");
+          pct.className = "pct";
+          pct.textContent = entry.level;
+          cell.append(pct);
+          cell.title = `${longDate} : ${entry.level} %`;
+        } else {
+          cell.title = `${longDate} : pas de saisie`;
+        }
+        if (key === todayK) cell.classList.add("today");
+        if (d > now) cell.classList.add("future");
+        cal.append(cell);
+      }
+
+      document.getElementById("month-avg").textContent = levels.length
+        ? `Moyenne : ${Math.round(levels.reduce((a, b) => a + b, 0) / levels.length)} % (${levels.length} jour${levels.length > 1 ? "s" : ""} saisi${levels.length > 1 ? "s" : ""})`
+        : "Aucune saisie ce mois-ci.";
+    }
+
+    const monthCard = document.getElementById("month-card");
+    const monthToggle = document.getElementById("month-toggle");
+    monthToggle.addEventListener("click", () => {
+      const open = monthCard.hidden;
+      monthCard.hidden = !open;
+      monthToggle.textContent = open ? "Masquer le mois" : "Voir le mois";
+      monthToggle.setAttribute("aria-expanded", String(open));
+      if (open) {
+        renderMonth();
+        monthCard.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+    document.getElementById("prev-month").addEventListener("click", () => {
+      shownMonth = new Date(shownMonth.getFullYear(), shownMonth.getMonth() - 1, 1);
+      renderMonth();
+    });
+    document.getElementById("next-month").addEventListener("click", () => {
+      shownMonth = new Date(shownMonth.getFullYear(), shownMonth.getMonth() + 1, 1);
+      renderMonth();
+    });
+
     els.date.textContent = new Date().toLocaleDateString("fr-FR", {
       weekday: "long", day: "numeric", month: "long", year: "numeric",
     });
@@ -264,6 +407,7 @@
         saveAll(data);
         els.status.textContent = "Enregistré ✓";
         renderWeek();
+        if (!monthCard.hidden) renderMonth();
       } catch {
         els.status.textContent = "Erreur : impossible d'enregistrer.";
       }
